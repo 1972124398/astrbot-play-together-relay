@@ -6,9 +6,10 @@ from pathlib import Path
 
 from aiohttp import ClientSession, WSServerHandshakeError
 from aiohttp.test_utils import TestServer
+from yarl import URL
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from server import create_app, RELAY
+from server import GAME_API_HEADER, RELAY, create_app
 
 KEY = "test-relay-secret-at-least-32-chars"
 
@@ -106,3 +107,49 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 503)
                 self.assertEqual(response.headers["Retry-After"], "2")
             self.assertEqual(len(self.app[RELAY].pending), 128)
+
+    async def test_game_namespace_requires_capability_and_room_cookie(self):
+        target = "/api/games/puzzle/level?tag=a%2Bb&tag=c"
+        authorization = {"Authorization": "Bearer " + KEY}
+        async with self.client.ws_connect(self.url + "/_relay/connect", headers=authorization):
+            async with self.client.get(self.url + target) as response:
+                self.assertEqual(response.status, 404)
+
+        async with self.client.ws_connect(self.url + "/_relay/connect", headers={**authorization, GAME_API_HEADER: "1"}) as ws:
+            async with self.client.get(self.url + target) as response:
+                self.assertEqual(response.status, 401)
+            async with self.client.patch(self.url + target, headers={"Sec-Fetch-Site": "cross-site"}) as response:
+                self.assertEqual(response.status, 403)
+            outbound = asyncio.create_task(self.client.patch(URL(self.url + target, encoded=True), data=b"level-data",
+                                                           headers={"Cookie": "play_room=room; other=private",
+                                                                    "If-Match": '"revision-1"'}))
+            packet = await ws.receive_json(timeout=1)
+            self.assertEqual(packet["method"], "PATCH")
+            self.assertEqual(packet["path"], target)
+            self.assertEqual(packet["headers"]["If-Match"], '"revision-1"')
+            self.assertEqual(packet["headers"]["Cookie"], "play_room=room")
+            self.assertEqual(base64.b64decode(packet["body"]), b"level-data")
+            await ws.send_json({"id": packet["id"], "status": 204, "headers": [["ETag", '"revision-2"']]})
+            async with await outbound as response:
+                self.assertEqual(response.status, 204)
+                self.assertEqual(response.headers["ETag"], '"revision-2"')
+
+    async def test_game_namespace_does_not_expose_other_routes(self):
+        headers = {"Authorization": "Bearer " + KEY, GAME_API_HEADER: "1"}
+        async with self.client.ws_connect(self.url + "/_relay/connect", headers=headers):
+            for target in ("/api/v1/plugins", "/api/games/", "/api/games-old/puzzle", "/api/games/%2e%2e/state",
+                           "/assets/%2e%2e/api/state", "/api/games/puzzle%5cstate"):
+                with self.subTest(target=target):
+                    async with self.client.get(URL(self.url + target, encoded=True)) as response:
+                        self.assertEqual(response.status, 404)
+            self.assertFalse(self.app[RELAY].pending)
+
+    async def test_invalid_backend_response_fails_only_one_request(self):
+        async with self.client.ws_connect(self.url + "/_relay/connect", headers={"Authorization": "Bearer " + KEY}) as ws:
+            for status, fields in ((502, {"status": 200, "body": "%%%"}), (200, {"status": 200})):
+                outbound = asyncio.create_task(self.client.get(self.url + "/"))
+                packet = await ws.receive_json(timeout=1)
+                await ws.send_json({"id": packet["id"], **fields})
+                async with await outbound as response:
+                    self.assertEqual(response.status, status)
+            self.assertFalse(self.app[RELAY].pending)

@@ -17,7 +17,7 @@
 ```bash
 sudo apt update
 sudo apt install -y git python3 python3-venv curl
-git clone --branch v1.1.0 https://github.com/1972124398/astrbot-play-together-relay.git
+git clone --branch v1.2.0 https://github.com/1972124398/astrbot-play-together-relay.git
 cd astrbot-play-together-relay
 sudo bash install.sh
 curl -fsS http://127.0.0.1:8787/health
@@ -98,6 +98,12 @@ curl -fsS https://play.example.com/play/health
 1. 从运行 AstrBot 的电脑访问 HTTPS 的 `/health`，有反代前缀时访问 `/play/health`。看到 `astrbot_connected: true` 即表示插件已接入。
 2. 在聊天里说“来一局五子棋”，从手机打开插件发来的**完整邀请链接**。邀请中的房间凭证用于入局。
 3. 保持本地 AstrBot 运行。短暂断网或中继重启后，插件会尝试重连。
+
+## 小游戏接口兼容性
+
+现有插件继续使用 `/`、`/assets/`、`/api/session`、`/api/state` 和 `/api/action`。新游戏如果复用这些接口，只需更新插件。插件 0.10.3 与中继 1.2.0 起支持 `/api/games/<game>/<resource>`，中继按路径前缀转发。插件通过已鉴权的 WebSocket 握手头 `X-Play-Relay-Game-API: 1` 声明支持该前缀。中继也接受未声明能力的旧插件，新插件连接旧中继时仍可使用原有接口。
+
+小游戏 API 使用 `play_room` 房间会话，支持 `GET`、`HEAD`、`POST`、`PUT`、`PATCH` 和 `DELETE`。中继保留查询参数、请求内容类型、范围与条件请求头，并传递响应状态及相应的 HTTP 元数据。单次请求体上限为 32 KiB，WebSocket 消息上限为 16 MiB（包括 Base64 和 JSON 开销）。目前采用有大小限制的 HTTP 请求和响应，适用于回合制、轮询、小型二进制数据和静态资源。
 
 ## 更新与排查
 
