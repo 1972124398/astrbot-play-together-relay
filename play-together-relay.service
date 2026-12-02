@@ -1,0 +1,20 @@
+[Unit]
+Description=AstrBot Play Together Cloud Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=play-relay
+Group=play-relay
+WorkingDirectory=/opt/astrbot-play-together-relay
+EnvironmentFile=/opt/astrbot-play-together-relay/relay.env
+ExecStart=/opt/astrbot-play-together-relay/.venv/bin/python /opt/astrbot-play-together-relay/server.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
